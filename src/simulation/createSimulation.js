@@ -18,7 +18,8 @@ export function createSimulation({ stage, portfolio }) {
   grid.className = 'gallery-grid';
   stage.append(grid);
 
-  // Desbloquear contexto de audio ante la primera interacción del usuario en la página
+  const isTouchDevice = () => window.matchMedia('(hover: none), (pointer: coarse)').matches;
+
   const unlockAudio = () => {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -31,7 +32,6 @@ export function createSimulation({ stage, portfolio }) {
   window.addEventListener('pointerdown', unlockAudio, { once: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
 
-  // Detectar si un video realmente contiene pista de audio
   function checkHasAudio(video) {
     if (typeof video.mozHasAudio !== 'undefined') return video.mozHasAudio;
     if (typeof video.webkitAudioDecodedByteCount !== 'undefined') {
@@ -102,13 +102,33 @@ export function createSimulation({ stage, portfolio }) {
 
     grid.querySelectorAll('.card').forEach(card => {
       const inner = card.querySelector('.card-inner');
+      const mediaBox = card.querySelector('.media-box');
+      const img = card.querySelector('img');
       const video = card.querySelector('video');
       const audioBadge = card.querySelector('.audio-badge');
+
+      // Guardar la relación de aspecto natural de la imagen
+      if (img) {
+        const saveImgRatio = () => {
+          if (img.naturalWidth && img.naturalHeight) {
+            mediaBox.dataset.ratio = `${img.naturalWidth} / ${img.naturalHeight}`;
+            mediaBox.dataset.isVertical = img.naturalHeight > img.naturalWidth ? 'true' : 'false';
+          }
+        };
+        if (img.complete) saveImgRatio();
+        else img.addEventListener('load', saveImgRatio);
+      }
 
       if (video) {
         setVideoAudio(video, false);
 
-        // Verificar si tiene audio cuando carga los datos o empieza a decodificar frames
+        video.addEventListener('loadedmetadata', () => {
+          if (video.videoWidth && video.videoHeight) {
+            mediaBox.dataset.ratio = `${video.videoWidth} / ${video.videoHeight}`;
+            mediaBox.dataset.isVertical = video.videoHeight > video.videoWidth ? 'true' : 'false';
+          }
+        });
+
         const detectAudio = () => {
           if (video.dataset.hasAudio === 'true') return;
           if (checkHasAudio(video)) {
@@ -126,9 +146,8 @@ export function createSimulation({ stage, portfolio }) {
         });
 
         video.addEventListener('error', () => {
-          const box = video.closest('.media-box');
-          if (box && !box.querySelector('.video-error')) {
-            box.insertAdjacentHTML(
+          if (!mediaBox.querySelector('.video-error')) {
+            mediaBox.insertAdjacentHTML(
               'beforeend',
               `<div class="video-error">Formato de video no soportado por el navegador.<br><small>Convierte este archivo a MP4 (H.264)</small></div>`
             );
@@ -139,11 +158,20 @@ export function createSimulation({ stage, portfolio }) {
         video.play().catch(() => {});
       }
 
-      // Al pasar el mouse por encima: agrandar tarjeta sin salirse de los bordes y activar audio si tiene
-      card.addEventListener('pointerenter', () => {
+      // Hover solo en computadoras con mouse (en móviles se usa toque directo)
+      card.addEventListener('pointerenter', e => {
+        if (e.pointerType !== 'mouse' || isTouchDevice()) return;
+
+        // Aplicar su formato natural para que las imágenes/videos verticales no salgan cortados
+        if (mediaBox.dataset.ratio) {
+          mediaBox.style.aspectRatio = mediaBox.dataset.ratio;
+        }
+
         const rect = card.getBoundingClientRect();
         const pad = 24;
-        const scale = window.innerWidth < 768 ? 1.04 : 1.24;
+        const isVert = mediaBox.dataset.isVertical === 'true';
+        // Si es vertical, ya crece hacia abajo al recuperar su formato; escalamos más suave para no salirnos de pantalla
+        const scale = isVert ? 1.1 : 1.24;
         const extraW = (rect.width * (scale - 1)) / 2;
 
         let shiftX = 0;
@@ -158,7 +186,6 @@ export function createSimulation({ stage, portfolio }) {
         card.classList.add('is-hovered');
 
         if (video) {
-          // Revalidar por si no había terminado de decodificar antes
           if (video.dataset.hasAudio !== 'true' && checkHasAudio(video)) {
             video.dataset.hasAudio = 'true';
             if (audioBadge) audioBadge.hidden = false;
@@ -171,7 +198,6 @@ export function createSimulation({ stage, portfolio }) {
               audioBadge.classList.add('playing');
             }
             video.play().catch(() => {
-              // Si el navegador aún bloquea audio por falta de clic previo, mantiene imagen en movimiento
               setVideoAudio(video, false);
               if (audioBadge) {
                 audioBadge.innerHTML = SOUND_ICON_OFF;
@@ -183,9 +209,11 @@ export function createSimulation({ stage, portfolio }) {
         }
       });
 
-      // Al salir del rango del mouse: volver suavemente a su posición inicial y silenciar
-      card.addEventListener('pointerleave', () => {
+      card.addEventListener('pointerleave', e => {
+        if (e.pointerType !== 'mouse') return;
+
         card.classList.remove('is-hovered');
+        mediaBox.style.aspectRatio = '';
         inner.style.setProperty('--shift-x', '0px');
         inner.style.setProperty('--hover-scale', '1');
 
@@ -196,6 +224,15 @@ export function createSimulation({ stage, portfolio }) {
             audioBadge.classList.remove('playing');
           }
         }
+      });
+
+      // Clic / Toque en cualquier tarjeta (PC o móvil) -> Abre centrada en grande
+      card.addEventListener('click', () => {
+        card.classList.remove('is-hovered');
+        mediaBox.style.aspectRatio = '';
+        inner.style.setProperty('--shift-x', '0px');
+        inner.style.setProperty('--hover-scale', '1');
+        emit('open', { index: Number(card.dataset.idx) });
       });
     });
 

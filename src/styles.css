@@ -62,7 +62,7 @@ button {
 
 .profile h1 {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 3rem);
+  font-size: clamp(1.85rem, 4vw, 3rem);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.1;
@@ -128,6 +128,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   transition: all 0.2s ease;
+  white-space: nowrap;
 }
 
 .filter-btn:hover {
@@ -145,14 +146,14 @@ button {
 /* ── Cuadrícula del portafolio ── */
 .gallery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: 28px;
 }
 
-/* El contenedor .card reserva el espacio en la grilla sin mover a los vecinos */
 .card {
   position: relative;
   z-index: 1;
+  cursor: pointer;
   transition: z-index 0s linear 0.32s;
 }
 
@@ -161,14 +162,13 @@ button {
   transition: z-index 0s linear 0s;
 }
 
-/* .card-inner es la tarjeta visual que se agranda suavemente sobre el resto */
 .card-inner {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
   overflow: hidden;
   transform: translate3d(var(--shift-x, 0px), 0, 0) scale(var(--hover-scale, 1));
-  transform-origin: center center;
+  transform-origin: center top;
   transition:
     transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.28s ease,
@@ -180,14 +180,18 @@ button {
 .card.is-hovered .card-inner {
   background: var(--surface-hover);
   border-color: var(--border-hover);
-  box-shadow: 0 28px 60px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 60px -12px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .media-box {
   position: relative;
   aspect-ratio: 16 / 10;
+  max-height: 75vh;
   background: #08090b;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .media-box img,
@@ -196,6 +200,12 @@ button {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+/* Al pasar el cursor, se muestra en su formato completo sin recortes */
+.card.is-hovered .media-box img,
+.card.is-hovered .media-box video {
+  object-fit: contain;
 }
 
 .video-error {
@@ -217,7 +227,6 @@ button {
   color: var(--text-muted);
 }
 
-/* Ícono pequeño en la esquina superior izquierda SOLO para videos con audio */
 .audio-badge {
   position: absolute;
   top: 12px;
@@ -232,6 +241,7 @@ button {
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   transition: all 0.22s ease;
+  z-index: 2;
 }
 
 .audio-badge[hidden] {
@@ -258,6 +268,7 @@ button {
   color: var(--text);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 2;
 }
 
 .card-meta {
@@ -287,6 +298,154 @@ button {
   border-radius: 6px;
 }
 
+/* ── Vista centrada ampliada (Lightbox) ── */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 10, 13, 0.94);
+  backdrop-filter: blur(18px);
+  padding: 72px 76px 32px;
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.lightbox[hidden] {
+  display: none;
+}
+
+.lb-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.9), transparent);
+}
+
+.lb-counter {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.lb-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-hover);
+  transition: all 0.2s ease;
+}
+
+.lb-close:hover {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.lb-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 110;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 1.6rem;
+  display: grid;
+  place-items: center;
+  transition: all 0.2s ease;
+}
+
+.lb-nav:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.lb-nav.prev {
+  left: 20px;
+}
+
+.lb-nav.next {
+  right: 20px;
+}
+
+.lb-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lb-content {
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.lb-content img,
+.lb-content video {
+  max-width: 100%;
+  max-height: calc(100vh - 150px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.75);
+  background: #000;
+}
+
+.lb-caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  text-align: center;
+}
+
+.lb-caption strong {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 1rem;
+}
+
+.lb-caption span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
 /* ── Estado vacío ── */
 .empty {
   padding: 120px 20px;
@@ -307,15 +466,71 @@ button {
   border-radius: 6px;
 }
 
+/* ── Adaptación total a móviles y tablets ── */
 @media (max-width: 768px) {
   #app {
-    padding: 0 18px 60px;
+    padding: 0 16px 64px;
   }
+
   .site-header {
-    padding: 36px 0 24px;
+    padding: 32px 0 24px;
+    margin-bottom: 24px;
   }
+
+  .header-inner {
+    gap: 20px;
+  }
+
+  .social-link {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Barra de filtros deslizable horizontalmente en móvil */
+  .filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 6px;
+    scrollbar-width: none;
+  }
+
+  .filters::-webkit-scrollbar {
+    display: none;
+  }
+
   .gallery-grid {
     grid-template-columns: 1fr;
-    gap: 20px;
+    gap: 18px;
+  }
+
+  .lightbox {
+    padding: 68px 14px 24px;
+  }
+
+  .lb-topbar {
+    padding: 12px 16px;
+  }
+
+  .lb-nav {
+    width: 38px;
+    height: 38px;
+    font-size: 1.3rem;
+    top: auto;
+    bottom: 18px;
+    transform: none;
+  }
+
+  .lb-nav.prev {
+    left: 16px;
+  }
+
+  .lb-nav.next {
+    right: 16px;
+  }
+
+  .lb-content img,
+  .lb-content video {
+    max-height: calc(100vh - 170px);
   }
 }
