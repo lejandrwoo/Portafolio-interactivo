@@ -1,139 +1,213 @@
-import * as THREE from 'three/webgpu';
-import {
-  Fn,
-  If,
-  color,
-  hash,
-  instanceIndex,
-  instancedArray,
-  max,
-  mix,
-  mod,
-  step,
-  uint,
-  uv,
-  vec3,
-  vec4
-} from 'three/tsl';
+const esc = s =>
+  String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-export function createSimulation({ renderer, scene, params, count = 131072 }) {
-  // STATE -----------------------------------------------------------------
-  // Each particle owns position and velocity. The arrays live in GPU storage.
-  const positionBuffer = instancedArray(count, 'vec3');
-  const velocityBuffer = instancedArray(count, 'vec3');
+const SOUND_ICON_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
+const SOUND_ICON_ON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
 
-  // INITIALIZATION --------------------------------------------------------
-  // A compute pass writes the initial state for every particle in parallel.
-  const initParticles = Fn(() => {
-    const i = instanceIndex;
-    const p = positionBuffer.element(i);
-    const v = velocityBuffer.element(i);
+export function createSimulation({ stage, portfolio }) {
+  const state = {
+    filter: 'all',
+    filtered: portfolio.items,
+  };
 
-    const r1 = hash(i.add(uint(11)));
-    const r2 = hash(i.add(uint(23)));
-    const r3 = hash(i.add(uint(37)));
-    const r4 = hash(i.add(uint(53)));
-    const r5 = hash(i.add(uint(71)));
-    const r6 = hash(i.add(uint(89)));
+  const listeners = {};
+  const on = (event, fn) => (listeners[event] ||= []).push(fn);
+  const emit = (event, data) => (listeners[event] || []).forEach(fn => fn(data ?? state));
 
-    p.assign(vec3(r1, r2, r3).sub(0.5).mul(params.boundsSize.mul(0.45)));
-    v.assign(vec3(r4, r5, r6).sub(0.5).mul(params.initialSpeed));
-  })().compute(count).setName('Initialize Particles');
+  const grid = document.createElement('div');
+  grid.className = 'gallery-grid';
+  stage.append(grid);
 
-  // UPDATE / COMPUTE SHADER ----------------------------------------------
-  // This is the conceptual heart of the project:
-  // state -> forces -> acceleration -> velocity -> position.
-  const updateParticles = Fn(() => {
-    const p = positionBuffer.element(instanceIndex);
-    const v = velocityBuffer.element(instanceIndex);
+  // Desbloquear contexto de audio ante la primera interacción del usuario en la página
+  const unlockAudio = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') ctx.resume();
+      }
+    } catch {}
+  };
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  window.addEventListener('keydown', unlockAudio, { once: true });
 
-    const dt = params.dt.mul(params.timeScale);
-    const force = vec3(0.0).toVar();
+  // Detectar si un video realmente contiene pista de audio
+  function checkHasAudio(video) {
+    if (typeof video.mozHasAudio !== 'undefined') return video.mozHasAudio;
+    if (typeof video.webkitAudioDecodedByteCount !== 'undefined') {
+      return video.webkitAudioDecodedByteCount > 0;
+    }
+    if (video.audioTracks && video.audioTracks.length > 0) return true;
+    return false;
+  }
 
-    // 1) CONSTANT / WIND FORCE
-    force.addAssign(params.wind.mul(params.windEnabled));
+  function setVideoAudio(video, enabled) {
+    if (enabled) {
+      video.removeAttribute('muted');
+      video.defaultMuted = false;
+      video.muted = false;
+      video.volume = 1;
+    } else {
+      video.muted = true;
+      video.setAttribute('muted', '');
+    }
+  }
 
-    // 2) RADIAL FORCE (positive = attraction, negative = repulsion)
-    const toAttractor = params.attractor.sub(p);
-    const distance = max(toAttractor.length(), params.softening);
-    const radialDirection = toAttractor.div(distance);
-    const radialForce = radialDirection
-      .mul(params.radialStrength)
-      .div(distance.pow(2))
-      .mul(params.radialEnabled);
-    force.addAssign(radialForce);
+  const observer = new IntersectionObserver(
+    entries => {
+      entries.forEach(entry => {
+        const video = entry.target;
+        if (entry.isIntersecting) {
+          if (!video.closest('.card.is-hovered')) {
+            setVideoAudio(video, false);
+          }
+          video.play().catch(() => {});
+        } else {
+          setVideoAudio(video, false);
+          video.pause();
+        }
+      });
+    },
+    { threshold: 0.15 }
+  );
 
-    // 3) VORTEX FORCE: tangent to the radial direction around Z.
-    const zAxis = vec3(0.0, 0.0, 1.0);
-    const tangent = zAxis.cross(radialDirection);
-    force.addAssign(tangent.mul(params.vortexStrength).mul(params.vortexEnabled));
+  function render() {
+    state.filtered =
+      state.filter === 'all'
+        ? portfolio.items
+        : portfolio.items.filter(item => item.category === state.filter);
 
-    // 4) LINEAR DRAG: F = -c v
-    force.addAssign(v.mul(params.dragCoefficient).mul(params.dragEnabled).mul(-1.0));
+    grid.innerHTML = state.filtered
+      .map(
+        (item, idx) => `
+        <article class="card" data-idx="${idx}">
+          <div class="card-inner">
+            <div class="media-box">
+              ${
+                item.type === 'video'
+                  ? `<video src="${esc(item.url)}" loop playsinline autoplay muted preload="auto"></video>
+                     <span class="audio-badge" hidden title="Este video tiene audio">${SOUND_ICON_OFF}</span>
+                     <span class="badge">VIDEO</span>`
+                  : `<img src="${esc(item.url)}" alt="${esc(item.title)}" loading="lazy" />`
+              }
+            </div>
+            <div class="card-meta">
+              <h3>${esc(item.title)}</h3>
+              <span>${esc(item.tag)}</span>
+            </div>
+          </div>
+        </article>`
+      )
+      .join('');
 
-    // INTEGRATION ---------------------------------------------------------
-    // Unit mass: a = F. Semi-implicit Euler: update v, then p.
-    v.addAssign(force.mul(dt));
+    grid.querySelectorAll('.card').forEach(card => {
+      const inner = card.querySelector('.card-inner');
+      const video = card.querySelector('video');
+      const audioBadge = card.querySelector('.audio-badge');
 
-    const speed = v.length();
-    If(speed.greaterThan(params.maxSpeed), () => {
-      v.assign(v.normalize().mul(params.maxSpeed));
+      if (video) {
+        setVideoAudio(video, false);
+
+        // Verificar si tiene audio cuando carga los datos o empieza a decodificar frames
+        const detectAudio = () => {
+          if (video.dataset.hasAudio === 'true') return;
+          if (checkHasAudio(video)) {
+            video.dataset.hasAudio = 'true';
+            if (audioBadge) audioBadge.hidden = false;
+          }
+        };
+
+        video.addEventListener('loadeddata', detectAudio);
+        video.addEventListener('timeupdate', function onTime() {
+          detectAudio();
+          if (video.currentTime > 0.25) {
+            video.removeEventListener('timeupdate', onTime);
+          }
+        });
+
+        video.addEventListener('error', () => {
+          const box = video.closest('.media-box');
+          if (box && !box.querySelector('.video-error')) {
+            box.insertAdjacentHTML(
+              'beforeend',
+              `<div class="video-error">Formato de video no soportado por el navegador.<br><small>Convierte este archivo a MP4 (H.264)</small></div>`
+            );
+          }
+        });
+
+        observer.observe(video);
+        video.play().catch(() => {});
+      }
+
+      // Al pasar el mouse por encima: agrandar tarjeta sin salirse de los bordes y activar audio si tiene
+      card.addEventListener('pointerenter', () => {
+        const rect = card.getBoundingClientRect();
+        const pad = 24;
+        const scale = window.innerWidth < 768 ? 1.04 : 1.24;
+        const extraW = (rect.width * (scale - 1)) / 2;
+
+        let shiftX = 0;
+        if (rect.left - extraW < pad) {
+          shiftX = pad - (rect.left - extraW);
+        } else if (rect.right + extraW > window.innerWidth - pad) {
+          shiftX = window.innerWidth - pad - (rect.right + extraW);
+        }
+
+        inner.style.setProperty('--shift-x', `${shiftX.toFixed(1)}px`);
+        inner.style.setProperty('--hover-scale', scale);
+        card.classList.add('is-hovered');
+
+        if (video) {
+          // Revalidar por si no había terminado de decodificar antes
+          if (video.dataset.hasAudio !== 'true' && checkHasAudio(video)) {
+            video.dataset.hasAudio = 'true';
+            if (audioBadge) audioBadge.hidden = false;
+          }
+
+          if (video.dataset.hasAudio === 'true') {
+            setVideoAudio(video, true);
+            if (audioBadge) {
+              audioBadge.innerHTML = SOUND_ICON_ON;
+              audioBadge.classList.add('playing');
+            }
+            video.play().catch(() => {
+              // Si el navegador aún bloquea audio por falta de clic previo, mantiene imagen en movimiento
+              setVideoAudio(video, false);
+              if (audioBadge) {
+                audioBadge.innerHTML = SOUND_ICON_OFF;
+                audioBadge.classList.remove('playing');
+              }
+              video.play().catch(() => {});
+            });
+          }
+        }
+      });
+
+      // Al salir del rango del mouse: volver suavemente a su posición inicial y silenciar
+      card.addEventListener('pointerleave', () => {
+        card.classList.remove('is-hovered');
+        inner.style.setProperty('--shift-x', '0px');
+        inner.style.setProperty('--hover-scale', '1');
+
+        if (video) {
+          setVideoAudio(video, false);
+          if (audioBadge) {
+            audioBadge.innerHTML = SOUND_ICON_OFF;
+            audioBadge.classList.remove('playing');
+          }
+        }
+      });
     });
 
-    p.addAssign(v.mul(dt));
-
-    // Periodic boundary conditions: particles leaving one side re-enter.
-    const half = params.boundsSize.mul(0.5);
-    p.assign(mod(p.add(half), params.boundsSize).sub(half));
-  })().compute(count).setName('Update Particles');
-
-  // RENDER ---------------------------------------------------------------
-  // Rendering does not recompute the physics. It consumes the GPU state.
-  const material = new THREE.SpriteNodeMaterial({
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    transparent: true
-  });
-
-  material.positionNode = positionBuffer.toAttribute();
-  material.scaleNode = params.particleSize;
-
-  material.colorNode = Fn(() => {
-    const speed = velocityBuffer.toAttribute().length();
-    const t = speed.div(params.maxSpeed).clamp(0.0, 1.0);
-    const slow = color('#46a6ff');
-    const fast = color('#ffb35a');
-    return vec4(mix(slow, fast, t), 1.0);
-  })();
-
-  // Circular sprite mask, avoiding visible square planes.
-  material.opacityNode = step(uv().xy.sub(0.5).length(), 0.5);
-
-  const geometry = new THREE.PlaneGeometry(1, 1);
-  const mesh = new THREE.InstancedMesh(geometry, material, count);
-  mesh.frustumCulled = false;
-  scene.add(mesh);
-
-  function reset() {
-    renderer.compute(initParticles);
+    emit('change');
   }
 
-  function stepSimulation() {
-    renderer.compute(updateParticles);
+  function setFilter(cat) {
+    state.filter = cat;
+    render();
   }
 
-  function dispose() {
-    geometry.dispose();
-    material.dispose();
-    scene.remove(mesh);
-  }
+  render();
 
-  return {
-    count,
-    positionBuffer,
-    velocityBuffer,
-    reset,
-    stepSimulation,
-    dispose
-  };
+  return { state, on, setFilter };
 }
